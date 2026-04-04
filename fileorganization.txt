@@ -32,7 +32,17 @@ org
 example
 
 ./app/build/classes/java/main/org/example:
+analysis
 App.class
+App$1.class
+App$CountHandler.class
+
+./app/build/classes/java/main/org/example/analysis:
+AnalysisSummary.class
+BufferAnalyzer.class
+BufferAnalyzer$CountHandler.class
+BufferAnalyzer$StatusListener.class
+ScoreCalculator.class
 
 ./app/build/generated:
 sources
@@ -132,8 +142,9 @@ stash-dir
 ./app/build/tmp/compileJava/compileTransaction/backup-dir:
 
 ./app/build/tmp/compileJava/compileTransaction/stash-dir:
-App.class.uniqueId0
-module-info.class.uniqueId1
+App.class.uniqueId1
+App$CountHandler.class.uniqueId0
+module-info.class.uniqueId2
 
 ./app/build/tmp/compileTestJava:
 
@@ -202,23 +213,29 @@ org
 example
 
 ./app/src/main/java/org/example:
+analysis
 App.java
+map
+model
+ui
+
+./app/src/main/java/org/example/analysis:
+AnalysisSummary.java
+BufferAnalyzer.java
+ScoreCalculator.java
+
+./app/src/main/java/org/example/map:
+
+./app/src/main/java/org/example/model:
+
+./app/src/main/java/org/example/ui:
 
 ./app/src/main/resources:
 
 ./app/src/test:
 java
-resources
 
 ./app/src/test/java:
-org
-
-./app/src/test/java/org:
-example
-
-./app/src/test/java/org/example:
-
-./app/src/test/resources:
 
 ./build:
 reports

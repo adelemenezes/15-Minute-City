@@ -1,5 +1,8 @@
 package org.example;
 
+import org.example.analysis.AnalysisSummary;
+import org.example.analysis.BufferAnalyzer;
+
 import java.util.Iterator;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -122,6 +125,8 @@ public class App extends Application {
 
     private static final String STUDY_AREA_LABEL = "Leon County, Florida";
     private static final int TOTAL_ESSENTIAL_CATEGORIES = 4;
+
+    private final BufferAnalyzer bufferAnalyzer = new BufferAnalyzer();
 
     @Override
     public void start(Stage stage) {
@@ -428,7 +433,7 @@ public class App extends Application {
 
     parksLayer.setRenderer(new SimpleRenderer(parksFill));
     parksLayer.setMinScale(0);
-    parksLayer.setMinScale(0);
+    parksLayer.setMaxScale(0);
     map.getOperationalLayers().add(parksLayer);
 
     parksTable.addDoneLoadingListener(this::refreshReadinessState);
@@ -684,43 +689,44 @@ private void wireMapClickForOrigin() {
             revealResultCardsIfNeeded();
         });
 
-        AtomicInteger completed = new AtomicInteger(0);
-        boolean[] hasLibraries = {false};
-        boolean[] hasParks = {false};
-        boolean[] hasMedical = {false};
-        boolean[] hasBike = {false};
-        int[] libraryCount = {0};
-        int[] parksCount = {0};
-        int[] medicalCount = {0};
-        int[] bikeCount = {0};
+        bufferAnalyzer.analyze(
+        bufferWgs84,
+        librariesTable,
+        parksTable,
+        medicalTable,
+        bikePathTables,
+        TOTAL_ESSENTIAL_CATEGORIES,
+        new BufferAnalyzer.StatusListener() {
+            @Override
+            public void onLibrariesResult(boolean hasValue, int count) {
+                Platform.runLater(() -> librariesStatusLabel.setText(
+                        detailRowText("Libraries", hasValue ? "Available (" + count + ")" : "Not found")
+                ));
+            }
 
-        queryCount(librariesTable, bufferWgs84, count -> {
-            libraryCount[0] = count;
-            hasLibraries[0] = count > 0;
-            librariesStatusLabel.setText(detailRowText("Libraries", hasLibraries[0] ? "Available (" + count + ")" : "Not found"));
-        }, completed, () -> updateScore(hasLibraries[0], hasParks[0], hasMedical[0], hasBike[0],
-                libraryCount[0], parksCount[0], medicalCount[0], bikeCount[0], meters));
+            @Override
+            public void onParksResult(boolean hasValue, int count) {
+                Platform.runLater(() -> parksStatusLabel.setText(
+                        detailRowText("Parks", hasValue ? "Available (" + count + ")" : "Not found")
+                ));
+            }
 
-        queryCount(parksTable, bufferWgs84, count -> {
-            parksCount[0] = count;
-            hasParks[0] = count > 0;
-            parksStatusLabel.setText(detailRowText("Parks", hasParks[0] ? "Available (" + count + ")" : "Not found"));
-        }, completed, () -> updateScore(hasLibraries[0], hasParks[0], hasMedical[0], hasBike[0],
-                libraryCount[0], parksCount[0], medicalCount[0], bikeCount[0], meters));
+            @Override
+            public void onMedicalResult(boolean hasValue, int count) {
+                Platform.runLater(() -> medicalStatusLabel.setText(
+                        detailRowText("Medical", hasValue ? "Available (" + count + ")" : "Not found")
+                ));
+            }
 
-        queryCount(medicalTable, bufferWgs84, count -> {
-            medicalCount[0] = count;
-            hasMedical[0] = count > 0;
-            medicalStatusLabel.setText(detailRowText("Medical", hasMedical[0] ? "Available (" + count + ")" : "Not found"));
-        }, completed, () -> updateScore(hasLibraries[0], hasParks[0], hasMedical[0], hasBike[0],
-                libraryCount[0], parksCount[0], medicalCount[0], bikeCount[0], meters));
-
-        queryBikePathCount(bufferWgs84, count -> {
-            bikeCount[0] = count;
-            hasBike[0] = count > 0;
-            bikeStatusLabel.setText(detailRowText("Bike Paths", hasBike[0] ? "Connected (" + count + ")" : "No route segment found"));
-        }, completed, () -> updateScore(hasLibraries[0], hasParks[0], hasMedical[0], hasBike[0],
-                libraryCount[0], parksCount[0], medicalCount[0], bikeCount[0], meters));
+            @Override
+            public void onBikeResult(boolean hasValue, int count) {
+                Platform.runLater(() -> bikeStatusLabel.setText(
+                        detailRowText("Bike Paths", hasValue ? "Connected (" + count + ")" : "Not found")
+                ));
+            }
+        },
+        summary -> Platform.runLater(() -> applyAnalysisSummary(summary, meters))
+);
     }
 
     private interface CountHandler { void accept(int count); }
@@ -748,81 +754,35 @@ private void wireMapClickForOrigin() {
         });
     }
 
-    private void queryBikePathCount(Geometry geometryWgs84, CountHandler handler,
-                               AtomicInteger completed, Runnable allDone) {
+    private void applyAnalysisSummary(AnalysisSummary summary, double meters) {
+        scoreValueLabel.setText(String.valueOf(summary.getPercent()));
+        scoreSubtitleLabel.setText(
+                summary.getHits() + " / " + summary.getTotalEssentials()
+                        + " essentials reachable within " + formatMeters(meters)
+        );
+        scoreVerdictLabel.setText(summary.getVerdict());
+        setScoreAccent(summary.getColorHex());
 
-    if (bikePathTables.isEmpty()) {
-        Platform.runLater(() -> handler.accept(0));
-        if (completed.incrementAndGet() == 4) {
-            Platform.runLater(allDone);
-        }
-        return;
+        librariesStatusLabel.setText(detailRowText(
+                "Libraries",
+                summary.hasLibraries() ? "Available (" + summary.getLibraryCount() + ")" : "Not found"
+        ));
+
+        parksStatusLabel.setText(detailRowText(
+                "Parks",
+                summary.hasParks() ? "Available (" + summary.getParksCount() + ")" : "Not found"
+        ));
+
+        medicalStatusLabel.setText(detailRowText(
+                "Medical",
+                summary.hasMedical() ? "Available (" + summary.getMedicalCount() + ")" : "Not found"
+        ));
+
+        bikeStatusLabel.setText(detailRowText(
+                "Bike Paths",
+                summary.hasBikeAccess() ? "Connected (" + summary.getBikeCount() + ")" : "Not found"
+        ));
     }
-
-    AtomicInteger remaining = new AtomicInteger(bikePathTables.size());
-    AtomicInteger total = new AtomicInteger(0);
-
-    for (ServiceFeatureTable table : bikePathTables) {
-        QueryParameters qp = new QueryParameters();
-        qp.setGeometry(geometryWgs84);
-        qp.setSpatialRelationship(QueryParameters.SpatialRelationship.INTERSECTS);
-        qp.setReturnGeometry(false);
-        qp.setWhereClause("1=1");
-
-        ListenableFuture<FeatureQueryResult> future = table.queryFeaturesAsync(qp);
-
-        future.addDoneListener(() -> {
-            try {
-                total.addAndGet(countFeatures(future.get()));
-            } catch (Exception ignored) {
-            } finally {
-                if (remaining.decrementAndGet() == 0) {
-                    Platform.runLater(() -> handler.accept(total.get()));
-                    if (completed.incrementAndGet() == 4) {
-                        Platform.runLater(allDone);
-                    }
-                }
-            }
-        });
-    }
-}
-
-private void updateScore(boolean hasLibraries, boolean hasParks, boolean hasMedical, boolean hasBikeAccess,
-                         int librariesCount, int parksCount, int medicalCount, int bikeCount, double meters) {
-    int hits = (hasLibraries ? 1 : 0)
-            + (hasParks ? 1 : 0)
-            + (hasMedical ? 1 : 0)
-            + (hasBikeAccess ? 1 : 0);
-
-    int pct = (hits * 100) / TOTAL_ESSENTIAL_CATEGORIES;
-
-    String verdict;
-    String color;
-
-    if (pct == 100) {
-        verdict = "All essential categories are reachable within the current threshold.";
-        color = "#22C55E";
-    } else if (pct >= 75) {
-        verdict = "Mostly accessible. One essential category is missing within the selected threshold.";
-        color = "#F59E0B";
-    } else if (pct >= 50) {
-        verdict = "Partially accessible. Multiple essential categories are missing within the selected threshold.";
-        color = "#F59E0B";
-    } else {
-        verdict = "This location does not meet the current essential-service threshold.";
-        color = "#EF4444";
-    }
-
-    scoreValueLabel.setText(String.valueOf(pct));
-    scoreSubtitleLabel.setText(hits + " / " + TOTAL_ESSENTIAL_CATEGORIES + " essentials reachable within " + formatMeters(meters));
-    scoreVerdictLabel.setText(verdict);
-    setScoreAccent(color);
-
-    librariesStatusLabel.setText(detailRowText("Libraries", hasLibraries ? "Available (" + librariesCount + ")" : "Not found"));
-    parksStatusLabel.setText(detailRowText("Parks", hasParks ? "Available (" + parksCount + ")" : "Not found"));
-    medicalStatusLabel.setText(detailRowText("Medical", hasMedical ? "Available (" + medicalCount + ")" : "Not found"));
-    bikeStatusLabel.setText(detailRowText("Bike Paths", hasBikeAccess ? "Connected (" + bikeCount + ")" : "Not found"));
-}
 
     private void refreshDashboardState() {
         studyAreaChipLabel.setText("Study Area: " + STUDY_AREA_LABEL);
