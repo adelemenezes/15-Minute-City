@@ -69,7 +69,7 @@ public class App extends Application {
 
     private ArcGISMapImageLayer bikePathsImageLayer;
     private ServiceFeatureTable parksTable;
-    private ServiceFeatureTable bikePathsTable;
+    private final java.util.List<ServiceFeatureTable> bikePathTables = new java.util.ArrayList<>();
 
     private Point originPointWgs84;
     private Graphic bufferGraphic;
@@ -77,7 +77,6 @@ public class App extends Application {
 
     private TextField bufferDistanceField;
     private Button walkModeButton;
-    private Button bikeModeButton;
     private Button routingStubButton;
     private Button analyzeBtn;
 
@@ -117,7 +116,7 @@ public class App extends Application {
     private static final String MEDICAL_URL =
             "https://services6.arcgis.com/Do88DoK2xjTUCXd1/arcgis/rest/services/OSM_NA_Medical/FeatureServer/0";
     private static final String PARKS_URL =
-        "https://intervector.leoncountyfl.gov/intervector/rest/services/MapServices/TLC_OverlayParks_D_WM/MapServer/0";
+        "https://intervector.leoncountyfl.gov/intervector/rest/services/MapServices/TLC_OverlayParks_D_WM/MapServer/1";
     private static final String BIKE_MAPSERVER_URL =
             "https://intervector.leoncountyfl.gov/intervector/rest/services/MapServices/TLC_OverlayBikeTallahasseeRoutes_D_WM/MapServer";
 
@@ -189,28 +188,20 @@ public class App extends Application {
         areaBox.setAlignment(Pos.CENTER_LEFT);
 
         walkModeButton = new Button("Walk");
-        bikeModeButton = new Button("Bike");
         routingStubButton = new Button("Routing");
 
         styleSegmentButton(walkModeButton, true);
-        styleSegmentButton(bikeModeButton, false);
         styleSegmentButton(routingStubButton, false);
 
         walkModeButton.setOnAction(e -> {
             styleSegmentButton(walkModeButton, true);
-            styleSegmentButton(bikeModeButton, false);
             styleSegmentButton(routingStubButton, false);
         });
 
-        bikeModeButton.setOnAction(e -> {
-            styleSegmentButton(walkModeButton, false);
-            styleSegmentButton(bikeModeButton, true);
-            styleSegmentButton(routingStubButton, false);
-        });
 
         routingStubButton.setDisable(true);
 
-        HBox modeControl = new HBox(0, walkModeButton, bikeModeButton, routingStubButton);
+        HBox modeControl = new HBox(0, walkModeButton, routingStubButton);
         modeControl.setStyle(
                 "-fx-background-color: #0F172A;" +
                 "-fx-background-radius: 10;" +
@@ -442,22 +433,49 @@ public class App extends Application {
 
     parksTable.addDoneLoadingListener(this::refreshReadinessState);
 
-        bikePathsImageLayer = new ArcGISMapImageLayer(BIKE_MAPSERVER_URL);
-        map.getOperationalLayers().add(bikePathsImageLayer);
-        bikePathsImageLayer.addDoneLoadingListener(() -> {
-            if (bikePathsImageLayer.getLoadStatus() == LoadStatus.LOADED && !bikePathsImageLayer.getSublayers().isEmpty()) {
-                ArcGISMapImageSublayer bikeSublayer = (ArcGISMapImageSublayer) bikePathsImageLayer.getSublayers().get(0);
-                bikeSublayer.loadAsync();
-                bikeSublayer.addDoneLoadingListener(() -> {
-                    if (bikeSublayer.getLoadStatus() == LoadStatus.LOADED) {
-                        bikePathsTable = bikeSublayer.getTable();
-                    }
-                    refreshReadinessState();
-                });
-            } else {
-                refreshReadinessState();
+bikePathsImageLayer = new ArcGISMapImageLayer(BIKE_MAPSERVER_URL);
+map.getOperationalLayers().add(bikePathsImageLayer);
+
+bikePathsImageLayer.addDoneLoadingListener(() -> {
+    if (bikePathsImageLayer.getLoadStatus() != LoadStatus.LOADED) {
+        refreshReadinessState();
+        return;
+    }
+
+    bikePathTables.clear();
+
+    int bikeColor = 0xFFF472B6; 
+
+    for (int i = 0; i < bikePathsImageLayer.getSublayers().size(); i++) {
+        ArcGISMapImageSublayer sublayer =
+                (ArcGISMapImageSublayer) bikePathsImageLayer.getSublayers().get(i);
+
+        sublayer.loadAsync();
+
+        final int idx = i;
+
+        sublayer.addDoneLoadingListener(() -> {
+            if (sublayer.getLoadStatus() == LoadStatus.LOADED) {
+
+                ServiceFeatureTable table = sublayer.getTable();
+                if (table != null) {
+                    bikePathTables.add(table);
+                }
+
+                SimpleLineSymbol line = new SimpleLineSymbol(
+                        SimpleLineSymbol.Style.SOLID,
+                        bikeColor,
+                        2.0f
+                );
+
+                sublayer.setRenderer(new SimpleRenderer(line));
+                sublayer.setVisible(true);
             }
+
+            refreshReadinessState();
         });
+    }
+});
 
         boundaryTable.addDoneLoadingListener(() -> {
             if (boundaryTable.getLoadStatus() == LoadStatus.LOADED) {
@@ -478,7 +496,7 @@ public class App extends Application {
                 && medicalTable != null && medicalTable.getLoadStatus() == LoadStatus.LOADED
                 && leonBoundaryWgs84 != null;
 
-        boolean queryReady = baseReady && parksTable != null && bikePathsTable != null;
+        boolean queryReady = baseReady && parksTable != null && !bikePathTables.isEmpty();
 
         Platform.runLater(() -> {
             analyzeBtn.setDisable(!queryReady || originPointWgs84 == null);
@@ -576,7 +594,7 @@ public class App extends Application {
 
     private boolean isAnalysisReady() {
         return leonBoundaryWgs84 != null && librariesTable != null && medicalTable != null
-                && parksTable != null && bikePathsTable != null;
+                && parksTable != null && !bikePathTables.isEmpty();
     }
 
     private void runBuffer() {
@@ -642,7 +660,7 @@ public class App extends Application {
         }, completed, () -> updateScore(hasLibraries[0], hasParks[0], hasMedical[0], hasBike[0],
                 libraryCount[0], parksCount[0], medicalCount[0], bikeCount[0], meters));
 
-        queryCount(bikePathsTable, bufferWgs84, count -> {
+        queryBikePathCount(bufferWgs84, count -> {
             bikeCount[0] = count;
             hasBike[0] = count > 0;
             bikeStatusLabel.setText(detailRowText("Bike Paths", hasBike[0] ? "Connected (" + count + ")" : "No route segment found"));
@@ -674,6 +692,45 @@ public class App extends Application {
             }
         });
     }
+
+    private void queryBikePathCount(Geometry geometryWgs84, CountHandler handler,
+                               AtomicInteger completed, Runnable allDone) {
+
+    if (bikePathTables.isEmpty()) {
+        Platform.runLater(() -> handler.accept(0));
+        if (completed.incrementAndGet() == 4) {
+            Platform.runLater(allDone);
+        }
+        return;
+    }
+
+    AtomicInteger remaining = new AtomicInteger(bikePathTables.size());
+    AtomicInteger total = new AtomicInteger(0);
+
+    for (ServiceFeatureTable table : bikePathTables) {
+        QueryParameters qp = new QueryParameters();
+        qp.setGeometry(geometryWgs84);
+        qp.setSpatialRelationship(QueryParameters.SpatialRelationship.INTERSECTS);
+        qp.setReturnGeometry(false);
+        qp.setWhereClause("1=1");
+
+        ListenableFuture<FeatureQueryResult> future = table.queryFeaturesAsync(qp);
+
+        future.addDoneListener(() -> {
+            try {
+                total.addAndGet(countFeatures(future.get()));
+            } catch (Exception ignored) {
+            } finally {
+                if (remaining.decrementAndGet() == 0) {
+                    Platform.runLater(() -> handler.accept(total.get()));
+                    if (completed.incrementAndGet() == 4) {
+                        Platform.runLater(allDone);
+                    }
+                }
+            }
+        });
+    }
+}
 
     private void updateScore(boolean hasLibraries, boolean hasParks, boolean hasMedical, boolean hasBikeAccess,
                              int librariesCount, int parksCount, int medicalCount, int bikeCount, double meters) {
