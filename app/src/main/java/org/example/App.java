@@ -14,8 +14,12 @@ import com.esri.arcgisruntime.geometry.Envelope;
 import com.esri.arcgisruntime.geometry.Geometry;
 import com.esri.arcgisruntime.geometry.GeometryEngine;
 import com.esri.arcgisruntime.geometry.Point;
+import com.esri.arcgisruntime.geometry.SpatialReference;
 import com.esri.arcgisruntime.geometry.SpatialReferences;
+import com.esri.arcgisruntime.layers.ArcGISMapImageLayer;
+import com.esri.arcgisruntime.layers.ArcGISMapImageSublayer;
 import com.esri.arcgisruntime.layers.FeatureLayer;
+import com.esri.arcgisruntime.loadable.LoadStatus;
 import com.esri.arcgisruntime.mapping.ArcGISMap;
 import com.esri.arcgisruntime.mapping.BasemapStyle;
 import com.esri.arcgisruntime.mapping.Viewpoint;
@@ -38,7 +42,6 @@ import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
-import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextField;
 import javafx.scene.input.MouseButton;
@@ -53,37 +56,30 @@ import javafx.util.Duration;
 
 public class App extends Application {
 
-    // ── Map ───────────────────────────────────────────────────────────────────
     private MapView mapView;
     private GraphicsOverlay originOverlay;
     private GraphicsOverlay analysisOverlay;
 
-    // ── Data sources ──────────────────────────────────────────────────────────
-    private ServiceFeatureTable statesTable;
-    private ServiceFeatureTable countiesTable;
+    private Geometry leonBoundaryWgs84;
+    private Geometry leonBoundaryMapSr;
+
+    private ServiceFeatureTable boundaryTable;
+    private ServiceFeatureTable librariesTable;
     private ServiceFeatureTable medicalTable;
+
+    private ArcGISMapImageLayer bikePathsImageLayer;
     private ServiceFeatureTable parksTable;
+    private ServiceFeatureTable bikePathsTable;
 
-    // ── App state ─────────────────────────────────────────────────────────────
-    private Point originPoint;
-    private Graphic originGraphic;
+    private Point originPointWgs84;
     private Graphic bufferGraphic;
-
-    private String selectedStudyAreaLabel = "Nationwide view";
     private boolean resultsEverShown = false;
 
-    // ── UI controls ───────────────────────────────────────────────────────────
-    private ComboBox<String> searchTypeCombo;
-    private TextField nameField;
-    private TextField countyStateField;
     private TextField bufferDistanceField;
-
     private Button walkModeButton;
     private Button bikeModeButton;
     private Button routingStubButton;
-
-    // ── Dashboard overlays ────────────────────────────────────────────────────
-    private StackPane mapStack;
+    private Button analyzeBtn;
 
     private VBox legendOverlay;
     private VBox kpiOverlay;
@@ -91,14 +87,14 @@ public class App extends Application {
     private VBox emptyStateOverlay;
     private HBox statusChipsOverlay;
 
-    // ── Dashboard labels ──────────────────────────────────────────────────────
     private Label scoreValueLabel;
-    private Label scoreTitleLabel;
     private Label scoreSubtitleLabel;
     private Label scoreVerdictLabel;
 
+    private Label librariesStatusLabel;
     private Label parksStatusLabel;
     private Label medicalStatusLabel;
+    private Label bikeStatusLabel;
     private Label radiusDetailLabel;
     private Label originDetailLabel;
     private Label studyAreaDetailLabel;
@@ -107,29 +103,26 @@ public class App extends Application {
     private Label originChipLabel;
     private Label radiusChipLabel;
 
-    // ── Design tokens ─────────────────────────────────────────────────────────
-    private static final int BUFFER_FILL   = 0x3014B8A0;
+    private static final int BUFFER_FILL = 0x3014B8A0;
     private static final int BUFFER_STROKE = 0xFF0D9488;
-    private static final int ORIGIN_COLOR  = 0xFFF59E0B;
+    private static final int ORIGIN_COLOR = 0xFFF59E0B;
+    private static final int LIBRARY_COLOR = 0xFF38BDF8;
     private static final int MEDICAL_COLOR = 0xFFEF4444;
+    private static final int BOUNDARY_OUTLINE = 0xFF94A3B8;
 
-    // ── Service URLs ──────────────────────────────────────────────────────────
-    private static final String STATES_URL
-            = "https://services.arcgis.com/P3ePLMYs2RVChkJx/arcgis/rest/services/USA_States_Generalized_Boundaries/FeatureServer/0";
-    private static final String COUNTIES_URL
-            = "https://services.arcgis.com/P3ePLMYs2RVChkJx/arcgis/rest/services/USA_Counties_Generalized_Boundaries/FeatureServer/0";
-    private static final String MEDICAL_URL
-            = "https://services6.arcgis.com/Do88DoK2xjTUCXd1/arcgis/rest/services/OSM_NA_Medical/FeatureServer/0";
-    private static final String PARKS_URL
-            = "https://services.arcgis.com/P3ePLMYs2RVChkJx/arcgis/rest/services/USA_Detailed_Parks/FeatureServer/0";
+    private static final String BOUNDARY_URL =
+            "https://services.arcgis.com/ptvDyBs1KkcwzQNJ/arcgis/rest/services/Leon_County_Boundary/FeatureServer/1";
+    private static final String LIBRARIES_URL =
+            "https://services.arcgis.com/ptvDyBs1KkcwzQNJ/arcgis/rest/services/library2/FeatureServer/0";
+    private static final String MEDICAL_URL =
+            "https://services6.arcgis.com/Do88DoK2xjTUCXd1/arcgis/rest/services/OSM_NA_Medical/FeatureServer/0";
+    private static final String PARKS_URL =
+        "https://intervector.leoncountyfl.gov/intervector/rest/services/MapServices/TLC_OverlayParks_D_WM/MapServer/0";
+    private static final String BIKE_MAPSERVER_URL =
+            "https://intervector.leoncountyfl.gov/intervector/rest/services/MapServices/TLC_OverlayBikeTallahasseeRoutes_D_WM/MapServer";
 
-    // ── Field names ───────────────────────────────────────────────────────────
-    private static final String STATES_NAME_FIELD    = "STATE_NAME";
-    private static final String COUNTIES_NAME_FIELD  = "NAME";
-    private static final String COUNTIES_STATE_FIELD = "STATE_NAME";
-
-    // ── Scoring ───────────────────────────────────────────────────────────────
-    private static final int TOTAL_CATEGORIES = 2;
+    private static final String STUDY_AREA_LABEL = "Leon County, Florida";
+    private static final int TOTAL_ESSENTIAL_CATEGORIES = 3;
 
     @Override
     public void start(Stage stage) {
@@ -153,53 +146,47 @@ public class App extends Application {
         root.setCenter(buildMapStack());
 
         setupMapAndLayers();
-        wireSearchUI();
         wireMapClickForOrigin();
 
         Scene scene = new Scene(root, 1400, 860);
-        stage.setTitle("GeoSprint · 15-Minute City Analyzer");
+        stage.setTitle("Leon County Accessibility Analyzer");
         stage.setScene(scene);
         stage.show();
 
         refreshDashboardState();
     }
 
-    // ── Top control rail ──────────────────────────────────────────────────────
-
     private HBox buildTopToolbar() {
-        Label appTitle = new Label("GeoSprint");
+        Label appTitle = new Label("Is Tallahassee a 15-Minute City?");
         appTitle.setStyle(
                 "-fx-font-family: 'Georgia';" +
                 "-fx-font-size: 22px;" +
                 "-fx-font-weight: bold;" +
                 "-fx-text-fill: #F8FAFC;");
 
-        Label appSub = new Label("15-Minute City Accessibility Simulator");
+        Label appSub = new Label("Leon County 15-Minute City Accessibility Simulator");
         appSub.setStyle("-fx-font-size: 11px; -fx-text-fill: #64748B;");
 
         VBox branding = new VBox(2, appTitle, appSub);
-        branding.setMinWidth(210);
+        branding.setMinWidth(250);
 
-        searchTypeCombo = new ComboBox<>();
-        searchTypeCombo.getItems().addAll("State", "County");
-        searchTypeCombo.setValue("State");
-        styleCombo(searchTypeCombo);
-        searchTypeCombo.setPrefWidth(110);
+        Label fixedAreaLabel = new Label(STUDY_AREA_LABEL);
+        fixedAreaLabel.setStyle(
+                "-fx-font-size: 13px;" +
+                "-fx-font-weight: bold;" +
+                "-fx-text-fill: #E2E8F0;" +
+                "-fx-background-color: #0B1220;" +
+                "-fx-border-color: #1E293B;" +
+                "-fx-border-radius: 10;" +
+                "-fx-background-radius: 10;" +
+                "-fx-padding: 10 12 10 12;");
 
-        nameField = new TextField();
-        nameField.setPromptText("State or county name");
-        styleToolbarTextField(nameField);
-        nameField.setPrefWidth(210);
+        Button zoomBtn = new Button("Zoom to County");
+        styleToolbarPrimaryButton(zoomBtn, "#2563EB");
+        zoomBtn.setOnAction(e -> zoomToLeonCounty());
 
-        countyStateField = new TextField();
-        countyStateField.setPromptText("State (county mode)");
-        countyStateField.setDisable(true);
-        styleToolbarTextField(countyStateField);
-        countyStateField.setPrefWidth(170);
-
-        Button searchBtn = new Button("Search");
-        styleToolbarPrimaryButton(searchBtn, "#2563EB");
-        searchBtn.setOnAction(e -> onZoomClicked());
+        HBox areaBox = new HBox(8, fixedAreaLabel, zoomBtn);
+        areaBox.setAlignment(Pos.CENTER_LEFT);
 
         walkModeButton = new Button("Walk");
         bikeModeButton = new Button("Bike");
@@ -240,25 +227,19 @@ public class App extends Application {
         HBox radiusBox = new HBox(8, bufferDistanceField, metersLabel);
         radiusBox.setAlignment(Pos.CENTER_LEFT);
 
-        Button analyzeBtn = new Button("Run Analysis");
+        analyzeBtn = new Button("Run Analysis");
         styleToolbarPrimaryButton(analyzeBtn, "#0D9488");
         analyzeBtn.setOnAction(e -> onRunAnalysis());
+        analyzeBtn.setDisable(true);
 
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
 
-        VBox searchGroup = buildToolbarGroup("Study Area", new HBox(8, searchTypeCombo, nameField, countyStateField, searchBtn));
+        VBox areaGroup = buildToolbarGroup("Study Area", areaBox);
         VBox modeGroup = buildToolbarGroup("Travel Mode", modeControl);
         VBox radiusGroup = buildToolbarGroup("Threshold", radiusBox);
 
-        HBox toolbar = new HBox(18,
-                branding,
-                searchGroup,
-                modeGroup,
-                radiusGroup,
-                spacer,
-                analyzeBtn
-        );
+        HBox toolbar = new HBox(18, branding, areaGroup, modeGroup, radiusGroup, spacer, analyzeBtn);
         toolbar.setAlignment(Pos.CENTER_LEFT);
         toolbar.setPadding(new Insets(14, 18, 14, 18));
         toolbar.setStyle(
@@ -280,8 +261,6 @@ public class App extends Application {
         return box;
     }
 
-    // ── Map stack ─────────────────────────────────────────────────────────────
-
     private StackPane buildMapStack() {
         legendOverlay = buildLegendOverlay();
         kpiOverlay = buildKpiOverlay();
@@ -297,26 +276,22 @@ public class App extends Application {
 
         StackPane.setAlignment(legendOverlay, Pos.BOTTOM_LEFT);
         StackPane.setMargin(legendOverlay, new Insets(0, 0, 18, 18));
-
         StackPane.setAlignment(kpiOverlay, Pos.TOP_RIGHT);
         StackPane.setMargin(kpiOverlay, new Insets(18, 18, 0, 0));
-
         StackPane.setAlignment(detailOverlay, Pos.TOP_RIGHT);
         StackPane.setMargin(detailOverlay, new Insets(188, 18, 0, 0));
-
         StackPane.setAlignment(statusChipsOverlay, Pos.TOP_LEFT);
         StackPane.setMargin(statusChipsOverlay, new Insets(18, 0, 0, 18));
-
         StackPane.setAlignment(emptyStateOverlay, Pos.CENTER);
 
-        mapStack = new StackPane(mapView, statusChipsOverlay, kpiOverlay, detailOverlay, legendOverlay, emptyStateOverlay);
+        StackPane mapStack = new StackPane(mapView, statusChipsOverlay, kpiOverlay, detailOverlay, legendOverlay,
+                emptyStateOverlay);
         mapStack.setStyle("-fx-background-color: #020617;");
-
         return mapStack;
     }
 
     private VBox buildKpiOverlay() {
-        scoreTitleLabel = new Label("Accessibility Score");
+        Label scoreTitleLabel = new Label("Accessibility Score");
         scoreTitleLabel.setStyle(
                 "-fx-font-size: 12px;" +
                 "-fx-font-weight: bold;" +
@@ -332,7 +307,7 @@ public class App extends Application {
         scoreSubtitleLabel.setStyle("-fx-font-size: 12px; -fx-text-fill: #CBD5E1;");
         scoreSubtitleLabel.setWrapText(true);
 
-        scoreVerdictLabel = new Label("Awaiting origin and analysis");
+        scoreVerdictLabel = new Label("Loading Leon County layers");
         scoreVerdictLabel.setStyle("-fx-font-size: 12px; -fx-text-fill: #64748B;");
         scoreVerdictLabel.setWrapText(true);
 
@@ -350,22 +325,17 @@ public class App extends Application {
                 "-fx-font-weight: bold;" +
                 "-fx-text-fill: #94A3B8;");
 
+        librariesStatusLabel = buildDetailRowLabel("Libraries", "Waiting");
         parksStatusLabel = buildDetailRowLabel("Parks", "Waiting");
         medicalStatusLabel = buildDetailRowLabel("Medical", "Waiting");
+        bikeStatusLabel = buildDetailRowLabel("Bike Paths", "Waiting");
         radiusDetailLabel = buildDetailRowLabel("Radius", "1200 m");
         originDetailLabel = buildDetailRowLabel("Origin", "No point set");
-        studyAreaDetailLabel = buildDetailRowLabel("Study Area", selectedStudyAreaLabel);
+        studyAreaDetailLabel = buildDetailRowLabel("Study Area", STUDY_AREA_LABEL);
 
-        VBox box = new VBox(
-                10,
-                title,
-                parksStatusLabel,
-                medicalStatusLabel,
-                radiusDetailLabel,
-                originDetailLabel,
-                studyAreaDetailLabel
-        );
-        box.setPrefWidth(280);
+        VBox box = new VBox(10, title, librariesStatusLabel, parksStatusLabel, medicalStatusLabel,
+                bikeStatusLabel, radiusDetailLabel, originDetailLabel, studyAreaDetailLabel);
+        box.setPrefWidth(300);
         box.setPadding(new Insets(18));
         box.setStyle(cardStyle());
         return box;
@@ -378,17 +348,18 @@ public class App extends Application {
                 "-fx-font-weight: bold;" +
                 "-fx-text-fill: #94A3B8;");
 
-        VBox legendRows = new VBox(
-                6,
+        VBox legendRows = new VBox(6,
+                legendRow("▱", "Leon County boundary"),
                 legendRow("■", "Parks"),
+                legendRow("▲", "Libraries"),
                 legendRow("+", "Medical"),
+                legendRow("━", "Bike paths"),
                 legendRow("●", "Origin"),
-                legendRow("◌", "Buffer")
-        );
+                legendRow("◌", "Buffer"));
 
         VBox box = new VBox(8, title, legendRows);
         box.setPadding(new Insets(12));
-        box.setPrefWidth(170);
+        box.setPrefWidth(190);
         box.setStyle(
                 "-fx-background-color: rgba(15, 23, 42, 0.88);" +
                 "-fx-background-radius: 12;" +
@@ -405,9 +376,7 @@ public class App extends Application {
                 "-fx-font-weight: bold;" +
                 "-fx-text-fill: #F8FAFC;");
 
-        Label subtitle = new Label(
-                "Click anywhere on the map to place the origin, then run the accessibility analysis."
-        );
+        Label subtitle = new Label("Click inside Leon County to place the origin, then run the accessibility analysis.");
         subtitle.setWrapText(true);
         subtitle.setMaxWidth(420);
         subtitle.setStyle(
@@ -428,157 +397,166 @@ public class App extends Application {
     }
 
     private HBox buildStatusChipsOverlay() {
-        studyAreaChipLabel = buildChip("Study Area: " + selectedStudyAreaLabel);
+        studyAreaChipLabel = buildChip("Study Area: " + STUDY_AREA_LABEL);
         originChipLabel = buildChip("Origin: Not set");
         radiusChipLabel = buildChip("Radius: 1200 m");
-
         HBox chips = new HBox(10, studyAreaChipLabel, originChipLabel, radiusChipLabel);
         chips.setAlignment(Pos.CENTER_LEFT);
         return chips;
     }
 
-    // ── Search / toolbar wiring ───────────────────────────────────────────────
-
-    private void wireSearchUI() {
-        searchTypeCombo.valueProperty().addListener((obs, oldVal, newVal) -> {
-            boolean isCounty = "County".equalsIgnoreCase(newVal);
-            countyStateField.setDisable(!isCounty);
-        });
-    }
-
-    private void onZoomClicked() {
-        String type = searchTypeCombo.getValue();
-        String name = safeTrim(nameField.getText());
-
-        if (name.isEmpty()) {
-            showAlert("Missing input", "Enter a state or county name.");
-            return;
-        }
-
-        if ("State".equalsIgnoreCase(type)) {
-            zoomToState(name);
-            return;
-        }
-
-        String state = safeTrim(countyStateField.getText());
-        if (state.isEmpty()) {
-            showAlert("Need state", "Enter a state name to disambiguate the county (e.g., Florida).");
-            return;
-        }
-
-        zoomToCounty(name, state);
-    }
-
-    private void zoomToState(String stateName) {
-        QueryParameters qp = new QueryParameters();
-        qp.setWhereClause("UPPER(" + STATES_NAME_FIELD + ") = UPPER('" + escapeSql(stateName) + "')");
-        qp.setReturnGeometry(true);
-
-        ListenableFuture<FeatureQueryResult> future = statesTable.queryFeaturesAsync(qp);
-        future.addDoneListener(() -> {
-            try {
-                Feature feature = firstFeatureOrNull(future.get());
-                if (feature == null) {
-                    showAlert("No results", "No state matched: " + stateName);
-                    return;
-                }
-                selectedStudyAreaLabel = stateName;
-                Platform.runLater(this::refreshDashboardState);
-                zoomToGeometry(feature.getGeometry(), 1.1);
-            } catch (InterruptedException | ExecutionException e) {
-                showAlert("State query error", e.getMessage());
-            }
-        });
-    }
-
-    private void zoomToCounty(String countyName, String stateName) {
-        QueryParameters qp = new QueryParameters();
-        qp.setWhereClause(
-                "UPPER(" + COUNTIES_NAME_FIELD + ") = UPPER('" + escapeSql(countyName) + "') AND "
-                        + "UPPER(" + COUNTIES_STATE_FIELD + ") = UPPER('" + escapeSql(stateName) + "')");
-        qp.setReturnGeometry(true);
-
-        ListenableFuture<FeatureQueryResult> future = countiesTable.queryFeaturesAsync(qp);
-        future.addDoneListener(() -> {
-            try {
-                Feature feature = firstFeatureOrNull(future.get());
-                if (feature == null) {
-                    showAlert("No results", "No county matched: " + countyName + ", " + stateName);
-                    return;
-                }
-                selectedStudyAreaLabel = countyName + ", " + stateName;
-                Platform.runLater(this::refreshDashboardState);
-                zoomToGeometry(feature.getGeometry(), 1.15);
-            } catch (InterruptedException | ExecutionException e) {
-                showAlert("County query error", e.getMessage());
-            }
-        });
-    }
-
-    // ── Map / analysis ────────────────────────────────────────────────────────
-
     private void setupMapAndLayers() {
         ArcGISMap map = new ArcGISMap(BasemapStyle.ARCGIS_DARK_GRAY);
         mapView.setMap(map);
-        mapView.setViewpoint(new Viewpoint(39.5, -98.35, 2.5e7));
+        mapView.setViewpoint(new Viewpoint(30.4383, -84.2807, 180000));
 
-        statesTable = new ServiceFeatureTable(STATES_URL);
-        FeatureLayer statesLayer = new FeatureLayer(statesTable);
-        statesLayer.setOpacity(0.55f);
-        map.getOperationalLayers().add(statesLayer);
+        boundaryTable = new ServiceFeatureTable(BOUNDARY_URL);
+        FeatureLayer boundaryLayer = new FeatureLayer(boundaryTable);
+        SimpleLineSymbol boundaryOutline = new SimpleLineSymbol(SimpleLineSymbol.Style.SOLID, BOUNDARY_OUTLINE, 2.0f);
+        SimpleFillSymbol boundaryFill = new SimpleFillSymbol(SimpleFillSymbol.Style.NULL, 0x00000000, boundaryOutline);
+        boundaryLayer.setRenderer(new SimpleRenderer(boundaryFill));
+        map.getOperationalLayers().add(boundaryLayer);
 
-        countiesTable = new ServiceFeatureTable(COUNTIES_URL);
-        FeatureLayer countiesLayer = new FeatureLayer(countiesTable);
-        countiesLayer.setOpacity(0.45f);
-        map.getOperationalLayers().add(countiesLayer);
-
-        parksTable = new ServiceFeatureTable(PARKS_URL);
-        FeatureLayer parksLayer = new FeatureLayer(parksTable);
-        parksLayer.setOpacity(0.75f);
-        map.getOperationalLayers().add(parksLayer);
+        librariesTable = new ServiceFeatureTable(LIBRARIES_URL);
+        FeatureLayer librariesLayer = new FeatureLayer(librariesTable);
+        librariesLayer.setRenderer(new SimpleRenderer(
+                new SimpleMarkerSymbol(SimpleMarkerSymbol.Style.TRIANGLE, LIBRARY_COLOR, 10)));
+        map.getOperationalLayers().add(librariesLayer);
 
         medicalTable = new ServiceFeatureTable(MEDICAL_URL);
         FeatureLayer medicalLayer = new FeatureLayer(medicalTable);
-        medicalLayer.setOpacity(0.90f);
-
-        SimpleMarkerSymbol medicalSymbol = new SimpleMarkerSymbol(
-                SimpleMarkerSymbol.Style.CROSS, MEDICAL_COLOR, 12);
-        medicalLayer.setRenderer(new SimpleRenderer(medicalSymbol));
+        medicalLayer.setRenderer(new SimpleRenderer(
+                new SimpleMarkerSymbol(SimpleMarkerSymbol.Style.CROSS, MEDICAL_COLOR, 12)));
         map.getOperationalLayers().add(medicalLayer);
+
+    parksTable = new ServiceFeatureTable(PARKS_URL);
+    FeatureLayer parksLayer = new FeatureLayer(parksTable);
+
+    SimpleLineSymbol parksOutline =
+            new SimpleLineSymbol(SimpleLineSymbol.Style.SOLID, 0xFF22C55E, 2.0f);
+    SimpleFillSymbol parksFill =
+            new SimpleFillSymbol(SimpleFillSymbol.Style.SOLID, 0x2200FF88, parksOutline);
+
+    parksLayer.setRenderer(new SimpleRenderer(parksFill));
+    map.getOperationalLayers().add(parksLayer);
+
+    parksTable.addDoneLoadingListener(this::refreshReadinessState);
+
+        bikePathsImageLayer = new ArcGISMapImageLayer(BIKE_MAPSERVER_URL);
+        map.getOperationalLayers().add(bikePathsImageLayer);
+        bikePathsImageLayer.addDoneLoadingListener(() -> {
+            if (bikePathsImageLayer.getLoadStatus() == LoadStatus.LOADED && !bikePathsImageLayer.getSublayers().isEmpty()) {
+                ArcGISMapImageSublayer bikeSublayer = (ArcGISMapImageSublayer) bikePathsImageLayer.getSublayers().get(0);
+                bikeSublayer.loadAsync();
+                bikeSublayer.addDoneLoadingListener(() -> {
+                    if (bikeSublayer.getLoadStatus() == LoadStatus.LOADED) {
+                        bikePathsTable = bikeSublayer.getTable();
+                    }
+                    refreshReadinessState();
+                });
+            } else {
+                refreshReadinessState();
+            }
+        });
+
+        boundaryTable.addDoneLoadingListener(() -> {
+            if (boundaryTable.getLoadStatus() == LoadStatus.LOADED) {
+                loadLeonCountyBoundaryGeometry();
+            } else {
+                Platform.runLater(() -> showAlert("Boundary load error", safeError(boundaryTable.getLoadError())));
+            }
+            refreshReadinessState();
+        });
+
+        librariesTable.addDoneLoadingListener(this::refreshReadinessState);
+        medicalTable.addDoneLoadingListener(this::refreshReadinessState);
+    }
+
+    private void refreshReadinessState() {
+        boolean baseReady = boundaryTable != null && boundaryTable.getLoadStatus() == LoadStatus.LOADED
+                && librariesTable != null && librariesTable.getLoadStatus() == LoadStatus.LOADED
+                && medicalTable != null && medicalTable.getLoadStatus() == LoadStatus.LOADED
+                && leonBoundaryWgs84 != null;
+
+        boolean queryReady = baseReady && parksTable != null && bikePathsTable != null;
+
+        Platform.runLater(() -> {
+            analyzeBtn.setDisable(!queryReady || originPointWgs84 == null);
+
+            if (!baseReady) {
+                scoreVerdictLabel.setText("Loading Leon County boundary and core feature services");
+            } else if (!queryReady) {
+                scoreVerdictLabel.setText("Boundary loaded. Waiting for parks and bike-path sublayers.");
+            } else if (originPointWgs84 == null) {
+                scoreVerdictLabel.setText("Layers loaded. Click inside Leon County to place the origin.");
+            }
+        });
+    }
+
+    private void loadLeonCountyBoundaryGeometry() {
+        QueryParameters qp = new QueryParameters();
+        qp.setWhereClause("1=1");
+        qp.setReturnGeometry(true);
+        ListenableFuture<FeatureQueryResult> future = boundaryTable.queryFeaturesAsync(qp);
+        future.addDoneListener(() -> {
+            try {
+                Feature feature = firstFeatureOrNull(future.get());
+                if (feature == null || feature.getGeometry() == null) {
+                    Platform.runLater(() -> showAlert("Boundary error", "Leon County boundary geometry was not found."));
+                    return;
+                }
+                leonBoundaryWgs84 = normalizeToWgs84(feature.getGeometry());
+                leonBoundaryMapSr = normalizeToMapSpatialReference(feature.getGeometry());
+                Platform.runLater(() -> {
+                    zoomToLeonCounty();
+                    refreshDashboardState();
+                    refreshReadinessState();
+                });
+            } catch (InterruptedException | ExecutionException e) {
+                Platform.runLater(() -> showAlert("Boundary query error", e.getMessage()));
+            }
+        });
+    }
+
+    private void zoomToLeonCounty() {
+        if (leonBoundaryMapSr != null) {
+            zoomToGeometry(leonBoundaryMapSr, 1.08);
+        }
     }
 
     private void wireMapClickForOrigin() {
         mapView.setOnMouseClicked(e -> {
             if (e.getButton() != MouseButton.PRIMARY) return;
-
             Point2D screen = new Point2D(e.getX(), e.getY());
             Point mapPoint = mapView.screenToLocation(screen);
-            if (mapPoint == null) return;
+            if (mapPoint == null || leonBoundaryWgs84 == null) return;
 
-            originPoint = (Point) GeometryEngine.project(mapPoint, SpatialReferences.getWgs84());
+            Point clickedWgs84 = (Point) GeometryEngine.project(mapPoint, SpatialReferences.getWgs84());
+            if (!GeometryEngine.contains(leonBoundaryWgs84, clickedWgs84)) {
+                showAlert("Outside study area", "Choose an origin point inside Leon County.");
+                return;
+            }
 
+            originPointWgs84 = clickedWgs84;
             originOverlay.getGraphics().clear();
-            Graphic halo = new Graphic(
-                    mapPoint,
-                    new SimpleMarkerSymbol(SimpleMarkerSymbol.Style.CIRCLE, 0x40F59E0B, 28)
-            );
-            originGraphic = new Graphic(
-                    mapPoint,
-                    new SimpleMarkerSymbol(SimpleMarkerSymbol.Style.CIRCLE, ORIGIN_COLOR, 12)
-            );
-            originOverlay.getGraphics().addAll(halo, originGraphic);
+            originOverlay.getGraphics().add(new Graphic(mapPoint,
+                    new SimpleMarkerSymbol(SimpleMarkerSymbol.Style.CIRCLE, 0x40F59E0B, 28)));
+            originOverlay.getGraphics().add(new Graphic(mapPoint,
+                    new SimpleMarkerSymbol(SimpleMarkerSymbol.Style.CIRCLE, ORIGIN_COLOR, 12)));
 
             refreshDashboardState();
-
-            if (bufferGraphic != null) {
-                runBuffer();
-            }
+            refreshReadinessState();
+            if (bufferGraphic != null) runBuffer();
         });
     }
 
     private void onRunAnalysis() {
-        if (originPoint == null) {
-            showAlert("No origin", "Click the map to drop an origin point first.");
+        if (originPointWgs84 == null) {
+            showAlert("No origin", "Click inside Leon County to drop an origin point first.");
+            return;
+        }
+        if (!isAnalysisReady()) {
+            showAlert("Layers still loading", "Wait for the parks and bike-path layers to finish loading.");
             return;
         }
 
@@ -587,14 +565,18 @@ public class App extends Application {
             meters = Double.parseDouble(safeTrim(bufferDistanceField.getText()));
             if (meters <= 0) throw new NumberFormatException();
         } catch (NumberFormatException ex) {
-            showAlert("Bad distance", "Enter a positive number for the buffer distance (meters).");
+            showAlert("Bad distance", "Enter a positive number for the buffer distance in meters.");
             return;
         }
 
         radiusChipLabel.setText("Radius: " + formatMeters(meters));
         radiusDetailLabel.setText(detailRowText("Radius", formatMeters(meters)));
-
         runBuffer();
+    }
+
+    private boolean isAnalysisReady() {
+        return leonBoundaryWgs84 != null && librariesTable != null && medicalTable != null
+                && parksTable != null && bikePathsTable != null;
     }
 
     private void runBuffer() {
@@ -603,142 +585,146 @@ public class App extends Application {
             meters = Double.parseDouble(safeTrim(bufferDistanceField.getText()));
             if (meters <= 0) throw new NumberFormatException();
         } catch (NumberFormatException ex) {
-            showAlert("Bad distance", "Enter a positive number for the buffer distance (meters).");
+            showAlert("Bad distance", "Enter a positive number for the buffer distance in meters.");
             return;
         }
 
-        Point originWebMerc = (Point) GeometryEngine.project(
-                GeometryEngine.project(originPoint, SpatialReferences.getWgs84()),
-                SpatialReferences.getWebMercator());
-        Geometry bufferGeom = GeometryEngine.buffer(originWebMerc, meters);
-
-        SimpleLineSymbol outline = new SimpleLineSymbol(SimpleLineSymbol.Style.SOLID, BUFFER_STROKE, 2);
-        SimpleFillSymbol fill = new SimpleFillSymbol(SimpleFillSymbol.Style.SOLID, BUFFER_FILL, outline);
+        Point originMapSr = (Point) GeometryEngine.project(originPointWgs84, mapSpatialReference());
+        Geometry bufferMapSr = GeometryEngine.buffer(originMapSr, meters);
+        Geometry bufferWgs84 = GeometryEngine.project(bufferMapSr, SpatialReferences.getWgs84());
 
         analysisOverlay.getGraphics().clear();
-        bufferGraphic = new Graphic(bufferGeom, fill);
+        bufferGraphic = new Graphic(bufferMapSr,
+                new SimpleFillSymbol(SimpleFillSymbol.Style.SOLID, BUFFER_FILL,
+                        new SimpleLineSymbol(SimpleLineSymbol.Style.SOLID, BUFFER_STROKE, 2)));
         analysisOverlay.getGraphics().add(bufferGraphic);
 
         Platform.runLater(() -> {
             scoreValueLabel.setText("…");
             scoreSubtitleLabel.setText("Checking selected categories within " + formatMeters(meters));
-            scoreVerdictLabel.setText("Querying parks and medical facilities");
+            scoreVerdictLabel.setText("Querying libraries, parks, medical facilities, and bike paths");
             setScoreAccent("#94A3B8");
-
+            librariesStatusLabel.setText(detailRowText("Libraries", "Checking"));
             parksStatusLabel.setText(detailRowText("Parks", "Checking"));
             medicalStatusLabel.setText(detailRowText("Medical", "Checking"));
-            radiusDetailLabel.setText(detailRowText("Radius", formatMeters(meters)));
-
+            bikeStatusLabel.setText(detailRowText("Bike Paths", "Checking"));
             revealResultCardsIfNeeded();
         });
 
-        Geometry bufferWgs84 = GeometryEngine.project(bufferGeom, SpatialReferences.getWgs84());
-
         AtomicInteger completed = new AtomicInteger(0);
+        boolean[] hasLibraries = {false};
         boolean[] hasParks = {false};
         boolean[] hasMedical = {false};
+        boolean[] hasBike = {false};
+        int[] libraryCount = {0};
         int[] parksCount = {0};
         int[] medicalCount = {0};
+        int[] bikeCount = {0};
 
-        QueryParameters parksQp = new QueryParameters();
-        parksQp.setGeometry(bufferWgs84);
-        parksQp.setSpatialRelationship(QueryParameters.SpatialRelationship.INTERSECTS);
-        parksQp.setReturnGeometry(false);
-        parksQp.setWhereClause("1=1");
+        queryCount(librariesTable, bufferWgs84, count -> {
+            libraryCount[0] = count;
+            hasLibraries[0] = count > 0;
+            librariesStatusLabel.setText(detailRowText("Libraries", hasLibraries[0] ? "Available (" + count + ")" : "Not found"));
+        }, completed, () -> updateScore(hasLibraries[0], hasParks[0], hasMedical[0], hasBike[0],
+                libraryCount[0], parksCount[0], medicalCount[0], bikeCount[0], meters));
 
-        ListenableFuture<FeatureQueryResult> parksFuture = parksTable.queryFeaturesAsync(parksQp);
-        parksFuture.addDoneListener(() -> {
+        queryCount(parksTable, bufferWgs84, count -> {
+            parksCount[0] = count;
+            hasParks[0] = count > 0;
+            parksStatusLabel.setText(detailRowText("Parks", hasParks[0] ? "Available (" + count + ")" : "Not found"));
+        }, completed, () -> updateScore(hasLibraries[0], hasParks[0], hasMedical[0], hasBike[0],
+                libraryCount[0], parksCount[0], medicalCount[0], bikeCount[0], meters));
+
+        queryCount(medicalTable, bufferWgs84, count -> {
+            medicalCount[0] = count;
+            hasMedical[0] = count > 0;
+            medicalStatusLabel.setText(detailRowText("Medical", hasMedical[0] ? "Available (" + count + ")" : "Not found"));
+        }, completed, () -> updateScore(hasLibraries[0], hasParks[0], hasMedical[0], hasBike[0],
+                libraryCount[0], parksCount[0], medicalCount[0], bikeCount[0], meters));
+
+        queryCount(bikePathsTable, bufferWgs84, count -> {
+            bikeCount[0] = count;
+            hasBike[0] = count > 0;
+            bikeStatusLabel.setText(detailRowText("Bike Paths", hasBike[0] ? "Connected (" + count + ")" : "No route segment found"));
+        }, completed, () -> updateScore(hasLibraries[0], hasParks[0], hasMedical[0], hasBike[0],
+                libraryCount[0], parksCount[0], medicalCount[0], bikeCount[0], meters));
+    }
+
+    private interface CountHandler { void accept(int count); }
+
+    private void queryCount(ServiceFeatureTable table, Geometry geometryWgs84, CountHandler handler,
+                            AtomicInteger completed, Runnable allDone) {
+        QueryParameters qp = new QueryParameters();
+        qp.setGeometry(geometryWgs84);
+        qp.setSpatialRelationship(QueryParameters.SpatialRelationship.INTERSECTS);
+        qp.setReturnGeometry(false);
+        qp.setWhereClause("1=1");
+
+        ListenableFuture<FeatureQueryResult> future = table.queryFeaturesAsync(qp);
+        future.addDoneListener(() -> {
             try {
-                parksCount[0] = countFeatures(parksFuture.get());
-                hasParks[0] = parksCount[0] > 0;
-                Platform.runLater(() -> parksStatusLabel.setText(
-                        detailRowText("Parks", hasParks[0] ? "Available (" + parksCount[0] + ")" : "Not found")));
-            } catch (InterruptedException | ExecutionException e) {
-                Platform.runLater(() -> parksStatusLabel.setText(detailRowText("Parks", "Query failed")));
+                int count = countFeatures(future.get());
+                Platform.runLater(() -> handler.accept(count));
+            } catch (InterruptedException | ExecutionException ex) {
+                Platform.runLater(() -> handler.accept(0));
             } finally {
-                if (completed.incrementAndGet() == TOTAL_CATEGORIES) {
-                    Platform.runLater(() -> updateScore(hasParks[0], hasMedical[0], parksCount[0], medicalCount[0], meters));
-                }
-            }
-        });
-
-        QueryParameters medicalQp = new QueryParameters();
-        medicalQp.setGeometry(bufferWgs84);
-        medicalQp.setSpatialRelationship(QueryParameters.SpatialRelationship.INTERSECTS);
-        medicalQp.setReturnGeometry(false);
-        medicalQp.setWhereClause("1=1");
-
-        ListenableFuture<FeatureQueryResult> medicalFuture = medicalTable.queryFeaturesAsync(medicalQp);
-        medicalFuture.addDoneListener(() -> {
-            try {
-                medicalCount[0] = countFeatures(medicalFuture.get());
-                hasMedical[0] = medicalCount[0] > 0;
-                Platform.runLater(() -> medicalStatusLabel.setText(
-                        detailRowText("Medical", hasMedical[0] ? "Available (" + medicalCount[0] + ")" : "Not found")));
-            } catch (InterruptedException | ExecutionException e) {
-                Platform.runLater(() -> medicalStatusLabel.setText(detailRowText("Medical", "Query failed")));
-            } finally {
-                if (completed.incrementAndGet() == TOTAL_CATEGORIES) {
-                    Platform.runLater(() -> updateScore(hasParks[0], hasMedical[0], parksCount[0], medicalCount[0], meters));
+                if (completed.incrementAndGet() == 4) {
+                    Platform.runLater(allDone);
                 }
             }
         });
     }
 
-    private void updateScore(boolean hasParks, boolean hasMedical, int parksCount, int medicalCount, double meters) {
-        int hits = (hasParks ? 1 : 0) + (hasMedical ? 1 : 0);
-        int pct = (hits * 100) / TOTAL_CATEGORIES;
+    private void updateScore(boolean hasLibraries, boolean hasParks, boolean hasMedical, boolean hasBikeAccess,
+                             int librariesCount, int parksCount, int medicalCount, int bikeCount, double meters) {
+        int hits = (hasLibraries ? 1 : 0) + (hasParks ? 1 : 0) + (hasMedical ? 1 : 0);
+        int pct = (hits * 100) / TOTAL_ESSENTIAL_CATEGORIES;
 
         String verdict;
-        String subtitle;
         String color;
-
         if (pct == 100) {
-            verdict = "This location meets the current threshold for selected categories.";
-            subtitle = hits + " / " + TOTAL_CATEGORIES + " essentials reachable within " + formatMeters(meters);
+            verdict = hasBikeAccess
+                    ? "All essential categories are reachable, and the buffer touches a bike route."
+                    : "All essential categories are reachable within the current threshold.";
             color = "#22C55E";
-        } else if (pct >= 50) {
-            verdict = "Partially accessible. At least one category is missing within the selected threshold.";
-            subtitle = hits + " / " + TOTAL_CATEGORIES + " essentials reachable within " + formatMeters(meters);
+        } else if (pct >= 66) {
+            verdict = "Mostly accessible. One essential category is missing within the selected threshold.";
             color = "#F59E0B";
         } else {
-            verdict = "This location does not meet the current threshold for selected categories.";
-            subtitle = hits + " / " + TOTAL_CATEGORIES + " essentials reachable within " + formatMeters(meters);
+            verdict = "This location does not meet the current essential-service threshold.";
             color = "#EF4444";
+        }
+        if (!hasBikeAccess) {
+            verdict += " Bike-route access was not detected in the current buffer.";
         }
 
         scoreValueLabel.setText(String.valueOf(pct));
-        scoreSubtitleLabel.setText(subtitle);
+        scoreSubtitleLabel.setText(hits + " / " + TOTAL_ESSENTIAL_CATEGORIES + " essentials reachable within " + formatMeters(meters));
         scoreVerdictLabel.setText(verdict);
         setScoreAccent(color);
 
-        parksStatusLabel.setText(detailRowText("Parks",
-                hasParks ? "Available (" + parksCount + ")" : "Not found"));
-        medicalStatusLabel.setText(detailRowText("Medical",
-                hasMedical ? "Available (" + medicalCount + ")" : "Not found"));
+        librariesStatusLabel.setText(detailRowText("Libraries", hasLibraries ? "Available (" + librariesCount + ")" : "Not found"));
+        parksStatusLabel.setText(detailRowText("Parks", hasParks ? "Available (" + parksCount + ")" : "Not found"));
+        medicalStatusLabel.setText(detailRowText("Medical", hasMedical ? "Available (" + medicalCount + ")" : "Not found"));
+        bikeStatusLabel.setText(detailRowText("Bike Paths", hasBikeAccess ? "Connected (" + bikeCount + ")" : "No route segment found"));
     }
 
-    // ── Dashboard state ───────────────────────────────────────────────────────
-
     private void refreshDashboardState() {
-        studyAreaChipLabel.setText("Study Area: " + selectedStudyAreaLabel);
-        studyAreaDetailLabel.setText(detailRowText("Study Area", selectedStudyAreaLabel));
-
+        studyAreaChipLabel.setText("Study Area: " + STUDY_AREA_LABEL);
+        studyAreaDetailLabel.setText(detailRowText("Study Area", STUDY_AREA_LABEL));
         double meters = parseDistanceOrDefault();
         radiusChipLabel.setText("Radius: " + formatMeters(meters));
         radiusDetailLabel.setText(detailRowText("Radius", formatMeters(meters)));
 
-        if (originPoint == null) {
+        if (originPointWgs84 == null) {
             originChipLabel.setText("Origin: Not set");
             originDetailLabel.setText(detailRowText("Origin", "No point set"));
             emptyStateOverlay.setVisible(true);
             emptyStateOverlay.setManaged(true);
         } else {
             originChipLabel.setText("Origin: Active");
-            originDetailLabel.setText(detailRowText(
-                    "Origin",
-                    String.format("%.5f, %.5f", originPoint.getY(), originPoint.getX())
-            ));
+            originDetailLabel.setText(detailRowText("Origin",
+                    String.format("%.5f, %.5f", originPointWgs84.getY(), originPointWgs84.getX())));
             emptyStateOverlay.setVisible(false);
             emptyStateOverlay.setManaged(false);
         }
@@ -747,7 +733,6 @@ public class App extends Application {
     private void revealResultCardsIfNeeded() {
         if (resultsEverShown) return;
         resultsEverShown = true;
-
         animateCardIn(kpiOverlay);
         animateCardIn(detailOverlay);
     }
@@ -757,38 +742,26 @@ public class App extends Application {
         node.setTranslateY(-10);
         node.setScaleX(0.98);
         node.setScaleY(0.98);
-
         FadeTransition fade = new FadeTransition(Duration.millis(180), node);
         fade.setFromValue(0);
         fade.setToValue(1);
-
         TranslateTransition translate = new TranslateTransition(Duration.millis(180), node);
         translate.setFromY(-10);
         translate.setToY(0);
-
         ScaleTransition scale = new ScaleTransition(Duration.millis(180), node);
         scale.setFromX(0.98);
         scale.setFromY(0.98);
         scale.setToX(1.0);
         scale.setToY(1.0);
-
         fade.play();
         translate.play();
         scale.play();
     }
 
     private void setScoreAccent(String color) {
-        scoreValueLabel.setStyle(
-                "-fx-font-size: 56px;" +
-                "-fx-font-weight: bold;" +
-                "-fx-text-fill: " + color + ";");
-
-        scoreVerdictLabel.setStyle(
-                "-fx-font-size: 12px;" +
-                "-fx-text-fill: " + color + ";");
+        scoreValueLabel.setStyle("-fx-font-size: 56px;-fx-font-weight: bold;-fx-text-fill: " + color + ";");
+        scoreVerdictLabel.setStyle("-fx-font-size: 12px;-fx-text-fill: " + color + ";");
     }
-
-    // ── Helpers ───────────────────────────────────────────────────────────────
 
     private Label buildDetailRowLabel(String key, String value) {
         Label label = new Label(detailRowText(key, value));
@@ -797,9 +770,7 @@ public class App extends Application {
         return label;
     }
 
-    private String detailRowText(String key, String value) {
-        return key + "  ·  " + value;
-    }
+    private String detailRowText(String key, String value) { return key + "  ·  " + value; }
 
     private Label buildChip(String text) {
         Label chip = new Label(text);
@@ -818,10 +789,8 @@ public class App extends Application {
     private HBox legendRow(String icon, String label) {
         Label iconLabel = new Label(icon);
         iconLabel.setStyle("-fx-font-size: 13px; -fx-text-fill: #CBD5E1;");
-
         Label textLabel = new Label(label);
         textLabel.setStyle("-fx-font-size: 12px; -fx-text-fill: #94A3B8;");
-
         return new HBox(8, iconLabel, textLabel);
     }
 
@@ -834,8 +803,7 @@ public class App extends Application {
     }
 
     private void styleToolbarTextField(TextField tf) {
-        String base =
-                "-fx-background-color: #0B1220;" +
+        String base = "-fx-background-color: #0B1220;" +
                 "-fx-text-fill: #E2E8F0;" +
                 "-fx-prompt-text-fill: #475569;" +
                 "-fx-border-color: #1E293B;" +
@@ -845,31 +813,13 @@ public class App extends Application {
                 "-fx-font-size: 12px;";
         tf.setStyle(base);
         tf.focusedProperty().addListener((obs, wasFocused, isFocused) ->
-                tf.setStyle(isFocused
-                        ? base.replace("-fx-border-color: #1E293B;", "-fx-border-color: #2563EB;")
-                        : base));
-    }
-
-    private void styleCombo(ComboBox<String> cb) {
-        cb.setStyle(
-                "-fx-background-color: #0B1220;" +
-                "-fx-border-color: #1E293B;" +
-                "-fx-border-radius: 10;" +
-                "-fx-background-radius: 10;" +
-                "-fx-text-fill: #E2E8F0;" +
-                "-fx-padding: 2 4 2 4;");
+                tf.setStyle(isFocused ? base.replace("-fx-border-color: #1E293B;", "-fx-border-color: #2563EB;") : base));
     }
 
     private void styleToolbarPrimaryButton(Button btn, String hex) {
         String base = String.format(
-                "-fx-background-color: %s;" +
-                "-fx-text-fill: white;" +
-                "-fx-font-size: 12px;" +
-                "-fx-font-weight: bold;" +
-                "-fx-background-radius: 10;" +
-                "-fx-cursor: hand;" +
-                "-fx-padding: 10 16 10 16;", hex);
-
+                "-fx-background-color: %s;-fx-text-fill: white;-fx-font-size: 12px;-fx-font-weight: bold;" +
+                "-fx-background-radius: 10;-fx-cursor: hand;-fx-padding: 10 16 10 16;", hex);
         btn.setStyle(base);
         btn.setOnMouseEntered(e -> btn.setStyle(base + "-fx-opacity: 0.90;"));
         btn.setOnMouseExited(e -> btn.setStyle(base));
@@ -878,9 +828,7 @@ public class App extends Application {
     private void styleSegmentButton(Button btn, boolean selected) {
         String bg = selected ? "#0D9488" : "#0B1220";
         String text = selected ? "#FFFFFF" : "#CBD5E1";
-
-        btn.setStyle(
-                "-fx-background-color: " + bg + ";" +
+        btn.setStyle("-fx-background-color: " + bg + ";" +
                 "-fx-text-fill: " + text + ";" +
                 "-fx-font-size: 12px;" +
                 "-fx-font-weight: bold;" +
@@ -908,7 +856,7 @@ public class App extends Application {
     private int countFeatures(FeatureQueryResult result) {
         if (result == null) return 0;
         int n = 0;
-        for (Iterator<Feature> it = result.iterator(); it.hasNext(); it.next()) n++;
+        for (Iterator<Feature> it = result.iterator(); it.hasNext();) { it.next(); n++; }
         return n;
     }
 
@@ -928,19 +876,10 @@ public class App extends Application {
     }
 
     private String formatMeters(double meters) {
-        if (meters == Math.rint(meters)) {
-            return String.format("%.0f m", meters);
-        }
-        return String.format("%.1f m", meters);
+        return meters == Math.rint(meters) ? String.format("%.0f m", meters) : String.format("%.1f m", meters);
     }
 
-    private String safeTrim(String s) {
-        return s == null ? "" : s.trim();
-    }
-
-    private String escapeSql(String s) {
-        return s.replace("'", "''");
-    }
+    private String safeTrim(String s) { return s == null ? "" : s.trim(); }
 
     private void showAlert(String title, String msg) {
         Alert alert = new Alert(Alert.AlertType.INFORMATION);
@@ -949,6 +888,7 @@ public class App extends Application {
         alert.setContentText(msg);
         alert.show();
     }
+
     private void configureOverlay(VBox overlay) {
         overlay.setMaxSize(VBox.USE_PREF_SIZE, VBox.USE_PREF_SIZE);
         overlay.setPickOnBounds(false);
@@ -959,6 +899,27 @@ public class App extends Application {
         overlay.setMaxSize(HBox.USE_PREF_SIZE, HBox.USE_PREF_SIZE);
         overlay.setPickOnBounds(false);
         overlay.setMouseTransparent(true);
+    }
+
+    private SpatialReference mapSpatialReference() {
+        return mapView.getSpatialReference() != null ? mapView.getSpatialReference() : SpatialReferences.getWebMercator();
+    }
+
+    private Geometry normalizeToWgs84(Geometry geometry) {
+        if (geometry == null) return null;
+        SpatialReference sr = geometry.getSpatialReference();
+        return (sr != null && sr.equals(SpatialReferences.getWgs84())) ? geometry : GeometryEngine.project(geometry, SpatialReferences.getWgs84());
+    }
+
+    private Geometry normalizeToMapSpatialReference(Geometry geometry) {
+        if (geometry == null) return null;
+        SpatialReference mapSr = mapSpatialReference();
+        SpatialReference sr = geometry.getSpatialReference();
+        return (sr != null && sr.equals(mapSr)) ? geometry : GeometryEngine.project(geometry, mapSr);
+    }
+
+    private String safeError(Throwable t) {
+        return t == null || t.getMessage() == null ? "Unknown error" : t.getMessage();
     }
 
     @Override
