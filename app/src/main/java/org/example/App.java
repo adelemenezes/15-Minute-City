@@ -121,7 +121,7 @@ public class App extends Application {
             "https://intervector.leoncountyfl.gov/intervector/rest/services/MapServices/TLC_OverlayBikeTallahasseeRoutes_D_WM/MapServer";
 
     private static final String STUDY_AREA_LABEL = "Leon County, Florida";
-    private static final int TOTAL_ESSENTIAL_CATEGORIES = 3;
+    private static final int TOTAL_ESSENTIAL_CATEGORIES = 4;
 
     @Override
     public void start(Stage stage) {
@@ -344,9 +344,7 @@ public class App extends Application {
                 legendRow("■", "Parks"),
                 legendRow("▲", "Libraries"),
                 legendRow("+", "Medical"),
-                legendRow("━", "Bike paths"),
-                legendRow("●", "Origin"),
-                legendRow("◌", "Buffer"));
+                legendRow("━", "Bike paths"));
 
         VBox box = new VBox(8, title, legendRows);
         box.setPadding(new Insets(12));
@@ -429,6 +427,8 @@ public class App extends Application {
             new SimpleFillSymbol(SimpleFillSymbol.Style.SOLID, 0x2200FF88, parksOutline);
 
     parksLayer.setRenderer(new SimpleRenderer(parksFill));
+    parksLayer.setMinScale(0);
+    parksLayer.setMinScale(0);
     map.getOperationalLayers().add(parksLayer);
 
     parksTable.addDoneLoadingListener(this::refreshReadinessState);
@@ -542,31 +542,86 @@ bikePathsImageLayer.addDoneLoadingListener(() -> {
         }
     }
 
-    private void wireMapClickForOrigin() {
-        mapView.setOnMouseClicked(e -> {
-            if (e.getButton() != MouseButton.PRIMARY) return;
-            Point2D screen = new Point2D(e.getX(), e.getY());
-            Point mapPoint = mapView.screenToLocation(screen);
-            if (mapPoint == null || leonBoundaryWgs84 == null) return;
+private void wireMapClickForOrigin() {
+    final double DRAG_THRESHOLD_PX = 8.0;
 
-            Point clickedWgs84 = (Point) GeometryEngine.project(mapPoint, SpatialReferences.getWgs84());
-            if (!GeometryEngine.contains(leonBoundaryWgs84, clickedWgs84)) {
-                showAlert("Outside study area", "Choose an origin point inside Leon County.");
-                return;
-            }
+    final Point2D[] pressPoint = new Point2D[1];
+    final boolean[] dragging = {false};
 
-            originPointWgs84 = clickedWgs84;
-            originOverlay.getGraphics().clear();
-            originOverlay.getGraphics().add(new Graphic(mapPoint,
-                    new SimpleMarkerSymbol(SimpleMarkerSymbol.Style.CIRCLE, 0x40F59E0B, 28)));
-            originOverlay.getGraphics().add(new Graphic(mapPoint,
-                    new SimpleMarkerSymbol(SimpleMarkerSymbol.Style.CIRCLE, ORIGIN_COLOR, 12)));
+    mapView.addEventHandler(javafx.scene.input.MouseEvent.MOUSE_PRESSED, e -> {
+        if (e.getButton() != MouseButton.PRIMARY) {
+            return;
+        }
 
-            refreshDashboardState();
-            refreshReadinessState();
-            if (bufferGraphic != null) runBuffer();
-        });
-    }
+        pressPoint[0] = new Point2D(e.getX(), e.getY());
+        dragging[0] = false;
+    });
+
+    mapView.addEventHandler(javafx.scene.input.MouseEvent.MOUSE_DRAGGED, e -> {
+        if (pressPoint[0] == null || e.getButton() != MouseButton.PRIMARY) {
+            return;
+        }
+
+        double dx = e.getX() - pressPoint[0].getX();
+        double dy = e.getY() - pressPoint[0].getY();
+        double distance = Math.hypot(dx, dy);
+
+        if (distance > DRAG_THRESHOLD_PX) {
+            dragging[0] = true;
+        }
+    });
+
+    mapView.addEventHandler(javafx.scene.input.MouseEvent.MOUSE_RELEASED, e -> {
+        if (e.getButton() != MouseButton.PRIMARY || pressPoint[0] == null) {
+            pressPoint[0] = null;
+            dragging[0] = false;
+            return;
+        }
+
+        Point2D releasePoint = new Point2D(e.getX(), e.getY());
+        double dx = releasePoint.getX() - pressPoint[0].getX();
+        double dy = releasePoint.getY() - pressPoint[0].getY();
+        double distance = Math.hypot(dx, dy);
+
+        boolean isClick = !dragging[0] && distance <= DRAG_THRESHOLD_PX;
+
+        pressPoint[0] = null;
+        dragging[0] = false;
+
+        if (!isClick) {
+            return;
+        }
+
+        Point mapPoint = mapView.screenToLocation(releasePoint);
+        if (mapPoint == null || leonBoundaryWgs84 == null) {
+            return;
+        }
+
+        Point clickedWgs84 = (Point) GeometryEngine.project(mapPoint, SpatialReferences.getWgs84());
+        if (!GeometryEngine.contains(leonBoundaryWgs84, clickedWgs84)) {
+            showAlert("Outside study area", "Choose an origin point inside Leon County.");
+            return;
+        }
+
+        originPointWgs84 = clickedWgs84;
+        originOverlay.getGraphics().clear();
+        originOverlay.getGraphics().add(new Graphic(
+                mapPoint,
+                new SimpleMarkerSymbol(SimpleMarkerSymbol.Style.CIRCLE, 0x40F59E0B, 28)
+        ));
+        originOverlay.getGraphics().add(new Graphic(
+                mapPoint,
+                new SimpleMarkerSymbol(SimpleMarkerSymbol.Style.CIRCLE, ORIGIN_COLOR, 12)
+        ));
+
+        refreshDashboardState();
+        refreshReadinessState();
+
+        if (bufferGraphic != null) {
+            runBuffer();
+        }
+    });
+}
 
     private void onRunAnalysis() {
         if (originPointWgs84 == null) {
@@ -732,39 +787,42 @@ bikePathsImageLayer.addDoneLoadingListener(() -> {
     }
 }
 
-    private void updateScore(boolean hasLibraries, boolean hasParks, boolean hasMedical, boolean hasBikeAccess,
-                             int librariesCount, int parksCount, int medicalCount, int bikeCount, double meters) {
-        int hits = (hasLibraries ? 1 : 0) + (hasParks ? 1 : 0) + (hasMedical ? 1 : 0);
-        int pct = (hits * 100) / TOTAL_ESSENTIAL_CATEGORIES;
+private void updateScore(boolean hasLibraries, boolean hasParks, boolean hasMedical, boolean hasBikeAccess,
+                         int librariesCount, int parksCount, int medicalCount, int bikeCount, double meters) {
+    int hits = (hasLibraries ? 1 : 0)
+            + (hasParks ? 1 : 0)
+            + (hasMedical ? 1 : 0)
+            + (hasBikeAccess ? 1 : 0);
 
-        String verdict;
-        String color;
-        if (pct == 100) {
-            verdict = hasBikeAccess
-                    ? "All essential categories are reachable, and the buffer touches a bike route."
-                    : "All essential categories are reachable within the current threshold.";
-            color = "#22C55E";
-        } else if (pct >= 66) {
-            verdict = "Mostly accessible. One essential category is missing within the selected threshold.";
-            color = "#F59E0B";
-        } else {
-            verdict = "This location does not meet the current essential-service threshold.";
-            color = "#EF4444";
-        }
-        if (!hasBikeAccess) {
-            verdict += " Bike-route access was not detected in the current buffer.";
-        }
+    int pct = (hits * 100) / TOTAL_ESSENTIAL_CATEGORIES;
 
-        scoreValueLabel.setText(String.valueOf(pct));
-        scoreSubtitleLabel.setText(hits + " / " + TOTAL_ESSENTIAL_CATEGORIES + " essentials reachable within " + formatMeters(meters));
-        scoreVerdictLabel.setText(verdict);
-        setScoreAccent(color);
+    String verdict;
+    String color;
 
-        librariesStatusLabel.setText(detailRowText("Libraries", hasLibraries ? "Available (" + librariesCount + ")" : "Not found"));
-        parksStatusLabel.setText(detailRowText("Parks", hasParks ? "Available (" + parksCount + ")" : "Not found"));
-        medicalStatusLabel.setText(detailRowText("Medical", hasMedical ? "Available (" + medicalCount + ")" : "Not found"));
-        bikeStatusLabel.setText(detailRowText("Bike Paths", hasBikeAccess ? "Connected (" + bikeCount + ")" : "No route segment found"));
+    if (pct == 100) {
+        verdict = "All essential categories are reachable within the current threshold.";
+        color = "#22C55E";
+    } else if (pct >= 75) {
+        verdict = "Mostly accessible. One essential category is missing within the selected threshold.";
+        color = "#F59E0B";
+    } else if (pct >= 50) {
+        verdict = "Partially accessible. Multiple essential categories are missing within the selected threshold.";
+        color = "#F59E0B";
+    } else {
+        verdict = "This location does not meet the current essential-service threshold.";
+        color = "#EF4444";
     }
+
+    scoreValueLabel.setText(String.valueOf(pct));
+    scoreSubtitleLabel.setText(hits + " / " + TOTAL_ESSENTIAL_CATEGORIES + " essentials reachable within " + formatMeters(meters));
+    scoreVerdictLabel.setText(verdict);
+    setScoreAccent(color);
+
+    librariesStatusLabel.setText(detailRowText("Libraries", hasLibraries ? "Available (" + librariesCount + ")" : "Not found"));
+    parksStatusLabel.setText(detailRowText("Parks", hasParks ? "Available (" + parksCount + ")" : "Not found"));
+    medicalStatusLabel.setText(detailRowText("Medical", hasMedical ? "Available (" + medicalCount + ")" : "Not found"));
+    bikeStatusLabel.setText(detailRowText("Bike Paths", hasBikeAccess ? "Connected (" + bikeCount + ")" : "Not found"));
+}
 
     private void refreshDashboardState() {
         studyAreaChipLabel.setText("Study Area: " + STUDY_AREA_LABEL);
