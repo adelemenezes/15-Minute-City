@@ -239,8 +239,8 @@ public class Dashboard {
         StackPane.setMargin(legendOverlay, new Insets(0, 0, 18, 18));
         StackPane.setAlignment(kpiOverlay, Pos.TOP_RIGHT);
         StackPane.setMargin(kpiOverlay, new Insets(18, 18, 0, 0));
-        StackPane.setAlignment(detailOverlay, Pos.TOP_RIGHT);
-        StackPane.setMargin(detailOverlay, new Insets(188, 18, 0, 0));
+        StackPane.setAlignment(detailOverlay, Pos.BOTTOM_RIGHT);
+        StackPane.setMargin(detailOverlay, new Insets(188, 18, 18, 18));
         StackPane.setAlignment(statusChipsOverlay, Pos.TOP_LEFT);
         StackPane.setMargin(statusChipsOverlay, new Insets(18, 0, 0, 18));
         StackPane.setAlignment(emptyStateOverlay, Pos.CENTER);
